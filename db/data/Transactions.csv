@@ -1,0 +1,15 @@
+ID,accountID,type,amount,by,occurredAt
+txn-001,acc-001,DEPOSIT,100000,aswinth,2026-01-01
+txn-002,acc-002,DEPOSIT,50000,rohit,2026-01-02
+txn-003,acc-003,DEPOSIT,25000,virat,2026-01-03
+txn-004,acc-004,DEPOSIT,150000,ambani,2026-01-02
+txn-1767588945807,acc-001,DEPOSIT,10001,"aswinth@bank.example",2026-01-05
+txn-1767589190031,acc-001,DEPOSIT,1001,"aswinth@bank.example",2026-01-05
+txn-1767589275272,acc-001,DEPOSIT,1001,"aswinth@bank.example",2026-01-05
+txn-1767589520806,acc-001,DEPOSIT,1888,"aswinth@bank.example",2026-01-05
+txn-1767589645470,acc-001,DEPOSIT,7888,"aswinth@bank.example",2026-01-05
+txn-1767590212623,acc-004,WITHDRAW,100000,"aswinth@bank.example",2026-01-05
+txn-1767590309320,acc-005,DEPOSIT,100000,"aswinth@bank.example",2026-01-05
+txn-1767590384369,acc-001,WITHDRAW,120000,"aswinth@bank.example",2026-01-05
+txn-1767590455212,acc-001,DEPOSIT,100000,"aswinth@bank.example",2026-01-05
+txn-1767590489931,acc-001,DEPOSIT,40000,"aswinth@bank.example",2026-01-05

@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 module.exports = cds.service.impl(async function () {
-  const { Books, Projects, Costs } = this.entities;
+  const { Books, Customers, Accounts, Transactions, Loans } = this.entities;
 
   const loadCSV = (file) => {
     try {
@@ -11,10 +11,9 @@ module.exports = cds.service.impl(async function () {
       const [h, ...rows] = csv.split(/\r?\n/);
       const headers = h.split(',');
       return rows.map(r => {
-        const values = r.split(',');
+        const values = r.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/); // split on commas not inside quotes
         const obj = {};
-        headers.forEach((k, i) => { obj[k] = values[i]; });
-        if (obj.budget) obj.budget = parseFloat(obj.budget);
+        headers.forEach((k, i) => { obj[k] = (values[i] || '').replace(/^"|"$/g, ''); });
         if (obj.amount) obj.amount = parseFloat(obj.amount);
         return obj;
       });
@@ -23,49 +22,70 @@ module.exports = cds.service.impl(async function () {
     }
   };
 
-  let projects = loadCSV('Projects.csv');
-  let costs = loadCSV('Costs.csv');
+  let customers = loadCSV('Customers.csv');
+  let accounts = loadCSV('Accounts.csv');
+  let transactions = loadCSV('Transactions.csv');
+  let loans = loadCSV('Loans.csv');
 
-  this.on('READ', Books, async (req) => {
-    return [
-      { ID: '00000000-0000-0000-0000-000000000001', title: 'The Pragmatic Programmer', author: 'Andy Hunt', price: 39.99 },
-      { ID: '00000000-0000-0000-0000-000000000002', title: 'Clean Code', author: 'Robert C. Martin', price: 34.5 },
-      { ID: '00000000-0000-0000-0000-000000000003', title: "You Don't Know JS", author: 'Kyle Simpson', price: 29.95 }
-    ];
-  });
-
-  // Return projects with computed actual, overrunPct and status
-  this.on('READ', Projects, async (req) => {
-    return projects.map(p => {
-      const actual = costs.filter(c => c.projectID === p.ID).reduce((s, c) => s + (parseFloat(c.amount) || 0), 0);
-      const overrunPct = p.budget ? +(actual / p.budget * 100).toFixed(2) : 0;
-      let status = 'G';
-      if (overrunPct >= 100) status = 'R';
-      else if (overrunPct >= 90) status = 'A';
-      return Object.assign({}, p, { actual, overrunPct, status });
+  this.on('READ', Customers, async (req) => customers);
+  this.on('READ', Accounts, async (req) => {
+    const result = accounts.map(a => {
+      const txns = transactions.filter(t => t.accountID === a.ID);
+      // ensure amounts are numbers
+      txns.forEach(t => { t.amount = parseFloat(t.amount) || 0; });
+      const balance = txns.reduce((s, t) => s + (t.type === 'DEPOSIT' ? t.amount : -t.amount), 0);
+      return Object.assign({}, a, { balance });
     });
+    console.log('[CatalogService] Accounts balances:', result.map(r => ({ ID: r.ID, balance: r.balance })));
+    return result;
   });
+  this.on('READ', Transactions, async (req) => transactions);
+  this.on('READ', Loans, async (req) => loans);
 
-  this.on('READ', Costs, async (req) => {
-    return costs;
-  });
-
-  this.on('CREATE', Costs, async (req) => {
+  // Create transaction (deposit/withdraw) and append to CSV
+  this.on('CREATE', Transactions, async (req) => {
     const data = req.data || {};
-    const id = 'c' + Date.now();
+    const id = 'txn-' + Date.now();
     const occurredAt = (new Date()).toISOString().split('T')[0];
     const rec = Object.assign({ ID: id, occurredAt }, data, { amount: parseFloat(data.amount) || 0 });
-    // store in-memory
-    costs.push(rec);
-    // persist to CSV so entries survive restarts
+    transactions.push(rec);
     try {
       const esc = (s) => (('' + (s || '')).replace(/"/g, '""'));
-      const line = `${rec.ID},${rec.projectID},"${esc(rec.description)}",${rec.amount},${rec.incurredBy},${rec.occurredAt}\n`;
-      fs.appendFileSync(path.join(__dirname, '..', 'db', 'data', 'Costs.csv'), line, 'utf8');
+      const line = `${rec.ID},${rec.accountID},${rec.type},${rec.amount},"${esc(rec.by)}",${rec.occurredAt}\n`;
+      fs.appendFileSync(path.join(__dirname, '..', 'db', 'data', 'Transactions.csv'), line, 'utf8');
     } catch (e) {
-      // ignore persistence errors but keep in-memory behavior
-      console.error('Failed to append cost to CSV', e.message);
+      console.error('Failed to append transaction to CSV', e.message);
     }
     return rec;
   });
+
+  // Create loan request; auto-approve if bank has enough available funds
+  this.on('CREATE', Loans, async (req) => {
+    const data = req.data || {};
+    const id = 'loan-' + Date.now();
+    const requestedAt = (new Date()).toISOString().split('T')[0];
+    const rec = Object.assign({ ID: id, requestedAt, status: 'PENDING' }, data, { amount: parseFloat(data.amount) || 0 });
+
+    // compute bank available funds: sum deposits - withdrawals - approved loans
+    const total = transactions.reduce((s, t) => s + (t.type === 'DEPOSIT' ? (parseFloat(t.amount)||0) : -(parseFloat(t.amount)||0)), 0);
+    const outstandingLoans = loans.filter(l => l.status === 'APPROVED').reduce((s,l) => s + (parseFloat(l.amount)||0), 0);
+    const available = total - outstandingLoans;
+
+    if (rec.amount <= available) {
+      rec.status = 'APPROVED';
+    } else {
+      rec.status = 'PENDING';
+    }
+
+    loans.push(rec);
+    try {
+      const esc = (s) => (('' + (s || '')).replace(/"/g, '""'));
+      const line = `${rec.ID},${rec.customerID},${rec.amount},${rec.status},${rec.requestedAt}\n`;
+      fs.appendFileSync(path.join(__dirname, '..', 'db', 'data', 'Loans.csv'), line, 'utf8');
+    } catch (e) {
+      console.error('Failed to append loan to CSV', e.message);
+    }
+    return rec;
+  });
+
 });

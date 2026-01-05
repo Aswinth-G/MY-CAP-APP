@@ -11,127 +11,173 @@
   </style>
 </head>
 <body>
-  <h1>Projects Dashboard</h1>
-  <div id="status">Loading…</div>
+  <script id="sap-ui-bootstrap" src="https://sapui5.hana.ondemand.com/resources/sap-ui-core.js" data-sap-ui-theme="sap_fiori_3" data-sap-ui-libs="sap.m" data-sap-ui-compatVersion="edge"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; padding: 20px; background: linear-gradient(120deg,#f5f7fa,#e9f0ff); }
+    .header { display:flex; align-items:center; justify-content:space-between; gap:20px }
+    .title { font-size:28px; font-weight:700; color:#0a3d62 }
+    #content { margin-top:18px }
+    .tiles { display:flex; gap:16px; margin-bottom:18px }
+    .tile { background: linear-gradient(180deg,#ffffff,#f6fbff); padding:18px; border-radius:8px; box-shadow:0 4px 12px rgba(10,10,10,0.05); flex:1 }
+    .tile h3 { margin:0; color:#05668d }
+    .tile p { font-size:20px; margin:6px 0 0 0; font-weight:700 }
+    #chartCard { background:linear-gradient(180deg,#fff7f0,#fff); padding:18px; border-radius:8px }
+    .tableCard { background:white; padding:12px; border-radius:8px }
+  </style>
 
-  <label for="role">View as:</label>
-  <select id="role">
-    <option value="manager">Manager</option>
-    <option value="employee">Employee</option>
-  </select>
-
-  <div style="margin-top:12px">
-    <canvas id="chart" width="800" height="250"></canvas>
+  <div class="header">
+    <div>
+      <div class="title">Aswinth Bank of India — Dashboard</div>
+      <div style="color:#6c757d">SAP DASHBOAED FOR INTERNAL MANGEMENT OPERATIONS</div>
+    </div>
+    <div>
+      <button id="refreshBtn">Refresh</button>
+      <button id="openTxnBtn">New Transaction</button>
+      <button id="openLoanBtn">Request Loan</button>
+    </div>
   </div>
 
-  <h2 style="margin-top:24px">Projects</h2>
-  <table id="projects" style="display:none">
-    <thead><tr><th>Name</th><th>Manager</th><th>Budget</th><th>Actual</th><th>Overrun %</th><th>Status</th></tr></thead>
-    <tbody></tbody>
-  </table>
+  <div id="content">
+    <div class="tiles">
+      <div class="tile" id="tileDeposits"><h3>Total Deposits</h3><p id="tileDepositsVal">0</p></div>
+      <div class="tile" id="tileWithdraw"><h3>Total Withdrawals</h3><p id="tileWithdrawVal">0</p></div>
+      <div class="tile" id="tileLoans"><h3>Approved Loans</h3><p id="tileLoansVal">0</p></div>
+      <div class="tile" id="tileAvailable"><h3>Available Funds</h3><p id="tileAvailableVal">0</p></div>
+    </div>
 
-  <h3 style="margin-top:18px">Add Cost</h3>
-  <form id="addCostForm">
-    <label>Project: <select id="projectSelect"></select></label>
-    <label>Description: <input id="desc" required></label>
-    <label>Amount: <input type="number" id="amount" step="0.01" required></label>
-    <label>Incurred by: <input id="incurredBy" required></label>
-    <button>Add</button>
-  </form>
+    <div style="display:flex;gap:18px">
+      <div style="flex:1">
+        <div id="chartCard"><canvas id="fundsChart" height="150"></canvas></div>
+        <div style="height:18px"></div>
+        <div class="tableCard">
+          <h3>Accounts</h3>
+          <div id="accountsTable"></div>
+        </div>
+      </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+      <div style="width:360px">
+        <div class="tableCard">
+          <h3>Loans</h3>
+          <div id="loansList"></div>
+        </div>
+        <div style="height:18px"></div>
+        <div class="tableCard">
+          <h3>Quick Actions</h3>
+          <button id="openTxnBtn2">+ Transaction</button>
+          <button id="openLoanBtn2">+ Loan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dialogs -->
+  <div id="txnDialog" style="display:none">
+    <label>Account: <select id="accountSelect"></select></label><br>
+    <label>Type: <select id="txnType"><option>DEPOSIT</option><option>WITHDRAW</option></select></label><br>
+    <label>Amount: <input id="txnAmount" type="number" step="0.01" required></label><br>
+    <label>By: <input id="txnBy"></label><br>
+    <button id="txnSubmit">Add</button> <button id="txnCancel">Cancel</button>
+  </div>
+
+  <div id="loanDialog" style="display:none">
+    <label>Customer: <select id="customerSelect"></select></label><br>
+    <label>Amount: <input id="loanAmount" type="number" step="0.01" required></label><br>
+    <button id="loanSubmit">Request</button> <button id="loanCancel">Cancel</button>
+  </div>
+
   <script>
-    const EMPLOYEE_ID = 'employee1'; // demo employee
-    let projects = [];
-    let costs = [];
+    let customers = [];
+    let accounts = [];
+    let transactions = [];
+    let loans = [];
     let chart;
 
-    document.getElementById('role').addEventListener('change', render);
-    document.getElementById('addCostForm').addEventListener('submit', async (e)=>{
-      e.preventDefault();
-      const projectID = document.getElementById('projectSelect').value;
-      const description = document.getElementById('desc').value;
-      const amount = parseFloat(document.getElementById('amount').value);
-      const incurredBy = document.getElementById('incurredBy').value;
-      await fetch('/catalog/Costs', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectID,description,amount,incurredBy})});
+    document.getElementById('refreshBtn').addEventListener('click', loadAll);
+    ['openTxnBtn','openTxnBtn2'].forEach(id=>document.getElementById(id).addEventListener('click', ()=>document.getElementById('txnDialog').style.display='block'));
+    ['openLoanBtn','openLoanBtn2'].forEach(id=>document.getElementById(id).addEventListener('click', ()=>document.getElementById('loanDialog').style.display='block'));
+
+    document.getElementById('txnCancel').addEventListener('click', ()=>document.getElementById('txnDialog').style.display='none');
+    document.getElementById('loanCancel').addEventListener('click', ()=>document.getElementById('loanDialog').style.display='none');
+
+    document.getElementById('txnSubmit').addEventListener('click', async ()=>{
+      const accountID = document.getElementById('accountSelect').value;
+      const type = document.getElementById('txnType').value;
+      const amount = parseFloat(document.getElementById('txnAmount').value);
+      const by = document.getElementById('txnBy').value;
+      await fetch('/catalog/Transactions', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountID,type,amount,by})});
+      document.getElementById('txnDialog').style.display='none';
+      await loadAll();
+    });
+
+    document.getElementById('loanSubmit').addEventListener('click', async ()=>{
+      const customerID = document.getElementById('customerSelect').value;
+      const amount = parseFloat(document.getElementById('loanAmount').value);
+      await fetch('/catalog/Loans', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customerID,amount})});
+      document.getElementById('loanDialog').style.display='none';
       await loadAll();
     });
 
     async function loadAll(){
-      const status = document.getElementById('status');
       try{
-        status.textContent = 'Loading…';
-        const [pRes, cRes] = await Promise.all([fetch('/catalog/Projects'), fetch('/catalog/Costs')]);
-        const pData = await pRes.json();
-        const cData = await cRes.json();
-        projects = pData.value || pData;
-        costs = cData.value || cData;
-        // compute actuals and derived fields client-side
-        projects = projects.map(p => {
-          const actual = costs.filter(c => c.projectID === p.ID).reduce((s, c) => s + (parseFloat(c.amount) || 0), 0);
-          const overrunPct = p.budget ? +(actual / p.budget * 100).toFixed(2) : 0;
-          let status = 'G';
-          if (overrunPct >= 100) status = 'R';
-          else if (overrunPct >= 90) status = 'A';
-          return Object.assign({}, p, { actual, overrunPct, status });
-        });
-        populateProjectSelect();
-        render();
-        status.style.display = 'none';
+        const [cRes,aRes,tRes,lRes] = await Promise.all([fetch('/catalog/Customers'), fetch('/catalog/Accounts'), fetch('/catalog/Transactions'), fetch('/catalog/Loans')]);
+        customers = (await cRes.json()).value || await cRes.json();
+        accounts = (await aRes.json()).value || await aRes.json();
+        transactions = (await tRes.json()).value || await tRes.json();
+        loans = (await lRes.json()).value || await lRes.json();
+
+        populateSelects();
+        renderTiles();
+        renderAccountsTable();
+        renderLoansList();
+        renderChart();
       }catch(e){
-        status.textContent = 'Error loading data: ' + e.message;
+        console.error('Load failed',e);
       }
     }
 
-    function populateProjectSelect(){
-      const sel = document.getElementById('projectSelect');
-      sel.innerHTML = '';
-      projects.forEach(p => { const o = document.createElement('option'); o.value = p.ID; o.textContent = p.name; sel.appendChild(o); });
+    function populateSelects(){
+      const aSel = document.getElementById('accountSelect'); aSel.innerHTML='';
+      accounts.forEach(a=>{ const o=document.createElement('option'); o.value=a.ID; o.textContent=`${a.ID} (${a.type})`; aSel.appendChild(o); });
+      const cSel = document.getElementById('customerSelect'); cSel.innerHTML='';
+      customers.forEach(c=>{ const o=document.createElement('option'); o.value=c.ID; o.textContent=c.name; cSel.appendChild(o); });
     }
 
-    function colorFor(status){
-      if (status==='G') return 'green';
-      if (status==='A') return 'orange';
-      return 'red';
+    function renderTiles(){
+      const totalDeposits = transactions.filter(t=>t.type==='DEPOSIT').reduce((s,t)=>s+(parseFloat(t.amount)||0),0);
+      const totalWithdrawals = transactions.filter(t=>t.type==='WITHDRAW').reduce((s,t)=>s+(parseFloat(t.amount)||0),0);
+      const totalLoans = loans.filter(l=>l.status==='APPROVED').reduce((s,l)=>s+(parseFloat(l.amount)||0),0);
+      const available = totalDeposits - totalWithdrawals - totalLoans;
+      document.getElementById('tileDepositsVal').textContent = totalDeposits.toLocaleString();
+      document.getElementById('tileWithdrawVal').textContent = totalWithdrawals.toLocaleString();
+      document.getElementById('tileLoansVal').textContent = totalLoans.toLocaleString();
+      document.getElementById('tileAvailableVal').textContent = available.toLocaleString();
     }
 
-    function render(){
-      const role = document.getElementById('role').value;
-      const visible = role === 'employee' ? projects.filter(p => p.owner === EMPLOYEE_ID) : projects;
-      const tbody = document.querySelector('#projects tbody');
-      tbody.innerHTML = '';
-      visible.forEach(p => {
-        const tr = document.createElement('tr');
-        tr.innerHTML = `<td>${p.name}</td><td>${p.manager}</td><td>${p.budget}</td><td>${p.actual}</td><td>${p.overrunPct}%</td><td style="color:${colorFor(p.status)}">${p.status}</td>`;
-        tbody.appendChild(tr);
+    function renderAccountsTable(){
+      const el = document.getElementById('accountsTable'); el.innerHTML='';
+      const tbl = document.createElement('table'); tbl.style.width='100%'; tbl.style.borderCollapse='collapse';
+      const header = document.createElement('tr'); ['Account','Owner','Type','Balance'].forEach(h=>{ const th=document.createElement('th'); th.textContent=h; th.style.textAlign='left'; th.style.padding='6px 8px'; th.style.borderBottom='1px solid #eee'; header.appendChild(th); }); tbl.appendChild(header);
+      accounts.forEach(a=>{
+        const tr=document.createElement('tr');
+        const owner = (customers.find(c=>c.ID===a.customerID)||{}).name || a.customerID;
+        [a.ID, owner, a.type, (a.balance||0).toLocaleString()].forEach(v=>{ const td=document.createElement('td'); td.textContent=v; td.style.padding='6px 8px'; tr.appendChild(td); });
+        tbl.appendChild(tr);
       });
-      document.getElementById('projects').style.display = '';
-      renderChart(visible);
+      el.appendChild(tbl);
     }
 
-    function renderChart(list){
-      const labels = list.map(p => p.name);
-      const budgets = list.map(p => p.budget);
-      const actuals = list.map(p => p.actual || 0);
-      if (!chart){
-        const ctx = document.getElementById('chart').getContext('2d');
-        chart = new Chart(ctx, {
-          type: 'bar',
-          data: {
-            labels,
-            datasets: [
-              { label: 'Budget', backgroundColor: 'rgba(54,162,235,0.5)', data: budgets },
-              { label: 'Actual', backgroundColor: 'rgba(255,99,132,0.5)', data: actuals }
-            ]
-          },
-          options: { responsive: true, scales: { y: { beginAtZero: true } } }
-        });
-      } else {
-        chart.data.labels = labels;
-        chart.data.datasets[0].data = budgets;
-        chart.data.datasets[1].data = actuals;
-        chart.update();
-      }
+    function renderLoansList(){
+      const el = document.getElementById('loansList'); el.innerHTML='';
+      loans.forEach(l=>{ const div=document.createElement('div'); div.style.padding='6px 0'; div.innerHTML=`<strong>${(customers.find(c=>c.ID===l.customerID)||{}).name||l.customerID}</strong>: ${l.amount} <em>${l.status}</em>`; el.appendChild(div); });
+    }
+
+    function renderChart(){
+      const ctx = document.getElementById('fundsChart').getContext('2d');
+      const labels = accounts.map(a=>a.ID);
+      const balances = accounts.map(a=>parseFloat(a.balance)||0);
+      if(chart){ chart.data.labels = labels; chart.data.datasets[0].data = balances; chart.update(); return; }
+      chart = new Chart(ctx, { type:'bar', data:{ labels, datasets:[{ label:'Balance', data:balances, backgroundColor:labels.map((_,i)=>['#4e73df','#1cc88a','#36b9cc','#f6c23e','#e74a3b'][i%5]) }] }, options:{ responsive:true, plugins:{ legend:{ display:false }}, scales:{ y:{ beginAtZero:true } } } });
     }
 
     // initial load
